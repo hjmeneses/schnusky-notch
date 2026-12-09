@@ -45,3 +45,9 @@ Dentro de la escena **Notch**, una fuente o grupo llamado `Notch: Reposo`, `Notc
 ## Atajos y control externo
 
 En **Ajustes → Atajos de teclado** aparecen `Notch: Reposo`, `Notch: Aviso`… y `Notch: abrir/cerrar`. Desde StreamerBot o cualquier cliente del WebSocket de OBS se disparan con `TriggerHotkeyByName` (por ejemplo `notch_aviso`).
+
+## Licencia
+
+[MIT](LICENSE)
+
+*Inspirado en la Dynamic Island y el notch de Apple. Proyecto independiente, sin relación con Apple Inc.*
