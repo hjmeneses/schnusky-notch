@@ -12,6 +12,7 @@ uniform int notch_style<
     string widget_type = "select";
     int    option_0_value = 0; string option_0_label = "Notch (pegado arriba, con orejas)";
     int    option_1_value = 1; string option_1_label = "Isla (pastilla flotante)";
+    int    option_2_value = 2; string option_2_label = "Isla iPhone (pastilla, medidas de iPhone)";
 > = 0;
 
 uniform float notch_x<
@@ -61,12 +62,76 @@ uniform float notch_alpha<
 
 uniform float4 body_color = {0.0, 0.0, 0.0, 1.0};
 
-// Filo blanco fino por dentro del contorno, más fuerte arriba (como la pastilla del Tahoe).
+// Filo blanco fino por dentro del contorno, más fuerte del lado de la luz.
 // En el notch el borde de arriba coincide con el del lienzo, así que solo se ve abajo y en las orejas.
 uniform float rim<
     string label = "Filo de luz";
     string widget_type = "slider";
     float minimum = 0.0; float maximum = 1.0; float step = 0.01;
+> = 0.0;
+
+// De dónde viene la luz del filo y del brillo: 270 = de arriba (Tahoe), 90 = de abajo (iOS 26,
+// como la isla expandida de la búsqueda). 0 = de la derecha.
+uniform float light_angle<
+    string label = "Dirección de la luz (°)";
+    string widget_type = "slider";
+    float minimum = 0.0; float maximum = 360.0; float step = 1.0;
+> = 270.0;
+
+// Aclara el cuerpo hacia el lado de la luz, con un gris frío: el negro deja de ser plano y se lee
+// como vidrio oscuro. Con brillo en 0 el cuerpo es body_color sin cambios.
+uniform float gloss<
+    string label = "Brillo del cuerpo";
+    string widget_type = "slider";
+    float minimum = 0.0; float maximum = 1.0; float step = 0.01;
+> = 0.0;
+
+// Contorno por fuera de la forma, como la isla en la pantalla de bloqueo sobre fondo negro
+uniform float outline_width<
+    string label = "Contorno (px)";
+    string widget_type = "slider";
+    float minimum = 0.0; float maximum = 12.0; float step = 0.1;
+> = 0.0;
+
+uniform float4 outline_color = {0.17, 0.17, 0.17, 1.0};
+
+uniform float shadow_opacity<
+    string label = "Sombra";
+    string widget_type = "slider";
+    float minimum = 0.0; float maximum = 1.0; float step = 0.01;
+> = 0.0;
+
+uniform float shadow_size<
+    string label = "Tamaño de la sombra (px)";
+    string widget_type = "slider";
+    float minimum = 1.0; float maximum = 200.0; float step = 0.5;
+> = 24.0;
+
+// La cámara del iPhone: una pastilla del color del cuerpo sin brillo, del tamaño de la isla en
+// reposo. Solo se distingue cuando el cuerpo tiene brillo. Schnusky Shader Dock escribe su tamaño;
+// con ancho 0 no se dibuja.
+uniform float camera<
+    string label = "Cámara";
+    string widget_type = "slider";
+    float minimum = 0.0; float maximum = 1.0; float step = 0.01;
+> = 1.0;
+
+uniform float cam_w<
+    string label = "Ancho de la cámara (px)";
+    string widget_type = "slider";
+    float minimum = 0.0; float maximum = 600.0; float step = 0.5;
+> = 0.0;
+
+uniform float cam_h<
+    string label = "Alto de la cámara (px)";
+    string widget_type = "slider";
+    float minimum = 0.0; float maximum = 200.0; float step = 0.5;
+> = 0.0;
+
+uniform float cam_top<
+    string label = "Margen de la cámara (px)";
+    string widget_type = "slider";
+    float minimum = 0.0; float maximum = 500.0; float step = 0.5;
 > = 0.0;
 
 uniform float edge_feather<
@@ -112,38 +177,89 @@ float sdNotch(float2 p, float w, float h, float rt, float rb)
     return min(d_body, d_ear);
 }
 
+// Distancia a la forma activa (notch o pastilla); p relativo al centro del borde de arriba
+float shapeD(float2 p, float w, float h)
+{
+    if (notch_style >= 1) {
+        float r = min(radius_bottom, min(0.5 * w, 0.5 * h));
+        return sdRoundBox(p - float2(0.0, 0.5 * h), float2(0.5 * w, 0.5 * h), r);
+    }
+    return sdNotch(p, w, h, radius_top, radius_bottom);
+}
+
+float4 over(float4 top_c, float4 bottom_c)
+{
+    float a = top_c.a + bottom_c.a * (1.0 - top_c.a);
+    float3 rgb = (top_c.rgb * top_c.a + bottom_c.rgb * bottom_c.a * (1.0 - top_c.a)) / max(a, 0.0001);
+    return float4(rgb, a);
+}
+
 float4 mainImage(VertData v_in) : TARGET
 {
     float2 uv = v_in.uv;
     float4 c = image.Sample(textureSampler, uv);
 
     float2 pos = uv * uv_size;
-    float2 p = pos - float2(notch_x * 0.01 * uv_size.x, notch_top);
+    float cx = notch_x * 0.01 * uv_size.x;
+    float2 p = pos - float2(cx, notch_top);
     float w = max(notch_w, 0.0);
     float h = max(notch_h, 0.0);
-
-    float d;
-    if (notch_style == 1) {
-        float r = min(radius_bottom, min(0.5 * w, 0.5 * h));
-        d = sdRoundBox(p - float2(0.0, 0.5 * h), float2(0.5 * w, 0.5 * h), r);
-    } else {
-        d = sdNotch(p, w, h, radius_top, radius_bottom);
-    }
-
-    float feather = max(edge_feather, 1.0);
-    float aa = saturate(0.5 - d / feather) * notch_alpha;
-    if (aa <= 0.0 || w < 0.5 || h < 0.5)
+    if (w < 0.5 || h < 0.5 || notch_alpha <= 0.0)
         return float4(0.0, 0.0, 0.0, 0.0);
 
-    // Cuerpo con filo de luz: más intenso en la mitad de arriba
+    float d = shapeD(p, w, h);
+    float feather = max(edge_feather, 1.0);
+    float ow = max(outline_width, 0.0);
+    float reach = max(ow, (shadow_opacity > 0.0) ? 2.0 * shadow_size : 0.0) + feather + 1.0;
+    if (d > reach)
+        return float4(0.0, 0.0, 0.0, 0.0);
+
+    // Normal del contorno por diferencias centrales, para que la luz dependa del lado
+    float2 ex = float2(1.0, 0.0);
+    float2 ey = float2(0.0, 1.0);
+    float2 grad = float2(shapeD(p + ex, w, h) - shapeD(p - ex, w, h), shapeD(p + ey, w, h) - shapeD(p - ey, w, h));
+    float2 n = grad / max(length(grad), 0.0001);
+    float ang = radians(light_angle);
+    float2 L = float2(cos(ang), sin(ang));      // y hacia abajo, como el lienzo
+
+    // Sombra: la forma desplazada un poco hacia abajo y difuminada
+    float4 col = float4(0.0, 0.0, 0.0, 0.0);
+    if (shadow_opacity > 0.0) {
+        float ds = shapeD(p - float2(0.0, 0.25 * shadow_size), w, h);
+        float fall = 1.0 - smoothstep(0.0, shadow_size, ds);
+        col = float4(0.0, 0.0, 0.0, shadow_opacity * fall * fall);
+    }
+
+    // Contorno: una banda de ancho ow justo afuera de la forma
+    if (ow > 0.0) {
+        float dr = abs(d - 0.5 * ow) - 0.5 * ow;
+        float a_o = saturate(0.5 - dr / feather) * outline_color.a;
+        col = over(float4(outline_color.rgb, a_o), col);
+    }
+
+    // Cuerpo: brillo frío hacia el lado de la luz
     float3 body = body_color.rgb;
+    float2 pn = (p - float2(0.0, 0.5 * h)) / max(float2(0.5 * w, 0.5 * h), float2(1.0, 1.0));
+    float g = saturate(dot(pn, L) * 0.5 + 0.5);
+    body = body + gloss * (0.06 + 0.22 * smoothstep(0.3, 1.0, g)) * float3(0.55, 0.62, 0.75);
+
+    // Cámara: vuelve al color del cuerpo sin brillo
+    if (cam_w > 0.5 && cam_h > 0.5 && camera > 0.0) {
+        float rc = 0.5 * min(cam_w, cam_h);
+        float dc = sdRoundBox(pos - float2(cx, cam_top + 0.5 * cam_h), float2(0.5 * cam_w, 0.5 * cam_h), rc);
+        body = lerp(body, body_color.rgb, camera * saturate(0.5 - dc));
+    }
+
+    // Filo de luz por dentro del contorno, más fuerte del lado de la luz
     float edge_line = 1.0 - smoothstep(0.0, 1.5, -d);
-    float top_k = lerp(1.0, 0.45, saturate(p.y / max(h, 1.0)));
-    body = saturate(body + rim * 0.35 * edge_line * top_k);
+    float side = lerp(0.35, 1.0, saturate(dot(n, L) * 0.5 + 0.5));
+    body = saturate(body + rim * 0.45 * edge_line * side);
 
     // El contenido de la escena va encima del cuerpo (alfa normal, no premultiplicado)
-    float a_body = body_color.a;
-    float a_out = c.a + a_body * (1.0 - c.a);
-    float3 rgb = (c.rgb * c.a + body * a_body * (1.0 - c.a)) / max(a_out, 0.0001);
-    return float4(rgb, a_out * aa);
+    float4 inner = over(c, float4(body, body_color.a));
+    inner.a *= saturate(0.5 - d / feather);
+    col = over(inner, col);
+
+    col.a *= notch_alpha;
+    return col;
 }
