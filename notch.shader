@@ -173,6 +173,13 @@ float sdNotch(float2 p, float w, float h, float rt, float rb)
     float d_sq = sdBox(q - float2(bw + 0.5 * rt, 0.5 * rt), float2(0.5 * rt, 0.5 * rt));
     float d_circ = length(q - float2(hw, rt)) - rt;
     float d_ear = (rt > 0.01) ? max(d_sq, -d_circ) : 1e6;
+    // Afuera, la resta da distancias de menos cerca de las dos puntas de la oreja, y la sombra
+    // dibujaba ahí un círculo fantasma. A la derecha de la oreja lo más cercano es la punta de
+    // arriba (hw, 0); debajo, la que toca el cuerpo (bw, rt).
+    if (rt > 0.01 && q.x > hw)
+        d_ear = length(q - float2(hw, 0.0));
+    else if (rt > 0.01 && q.y > rt)
+        d_ear = length(q - float2(bw, rt));
 
     return min(d_body, d_ear);
 }
